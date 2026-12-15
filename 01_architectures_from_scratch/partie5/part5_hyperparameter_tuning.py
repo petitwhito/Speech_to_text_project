@@ -9,7 +9,7 @@ import torch.optim as optim
 import torchaudio
 import numpy as np
 from torch.utils.data import Dataset, DataLoader
-from torch.nn.utils.rnn import pad_sequence
+from torch.nn.utils.rnn import pad_sequence, pack_padded_sequence, pad_packed_sequence
 import optuna
 from optuna.visualization import plot_optimization_history, plot_param_importances
 import matplotlib.pyplot as plt
@@ -184,14 +184,29 @@ class FlexibleASRModel(nn.Module):
         self.fc = nn.Linear(encoder_output_size, output_size)
         self.log_softmax = nn.LogSoftmax(dim=2)
     
-    def forward(self, x):
+    def forward(self, x, lengths=None):
         """
         Args:
             x: (batch, time, features)
+            lengths: (batch,) true length of each sequence before padding.
+                When given, the encoder only reads real frames: without it a
+                bidirectional encoder starts its backward pass inside the
+                zero padding and gate biases contaminate every real frame,
+                so the same utterance scores differently depending on the
+                longest sequence in its batch.
         Returns:
             log_probs: (time, batch, vocab_size)
         """
-        output, _ = self.encoder(x)
+        if lengths is not None:
+            packed = pack_padded_sequence(
+                x, lengths.cpu(), batch_first=True, enforce_sorted=False
+            )
+            output, _ = self.encoder(packed)
+            output, _ = pad_packed_sequence(
+                output, batch_first=True, total_length=x.size(1)
+            )
+        else:
+            output, _ = self.encoder(x)
         output = self.fc(output)
         output = self.log_softmax(output)
         output = output.transpose(0, 1)
@@ -211,7 +226,7 @@ def train_model(model, train_loader, val_loader, criterion, optimizer, device, n
             transcripts = transcripts.to(device)
             
             optimizer.zero_grad()
-            log_probs = model(features)
+            log_probs = model(features, feature_lengths)
             loss = criterion(log_probs, transcripts, feature_lengths, transcript_lengths)
             
             loss.backward()
@@ -223,16 +238,18 @@ def train_model(model, train_loader, val_loader, criterion, optimizer, device, n
         # Validation
         model.eval()
         val_loss = 0
+        val_samples = 0
         with torch.no_grad():
             for features, transcripts, feature_lengths, transcript_lengths in val_loader:
                 features = features.to(device)
                 transcripts = transcripts.to(device)
                 
-                log_probs = model(features)
+                log_probs = model(features, feature_lengths)
                 loss = criterion(log_probs, transcripts, feature_lengths, transcript_lengths)
-                val_loss += loss.item()
+                val_loss += loss.item() * features.size(0)
+                val_samples += features.size(0)
         
-        val_loss /= len(val_loader)
+        val_loss /= max(val_samples, 1)
         best_val_loss = min(best_val_loss, val_loss)
     
     return best_val_loss
