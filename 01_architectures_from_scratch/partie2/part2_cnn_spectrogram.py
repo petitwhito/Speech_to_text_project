@@ -181,14 +181,25 @@ def evaluate(model, dataloader, criterion, device):
     return total_loss / len(dataloader)
 
 
-def decode_predictions(log_probs, text_encoder):
-    """Greedy CTC decoding."""
+def decode_predictions(log_probs, text_encoder, lengths=None):
+    """Greedy CTC decoding.
+
+    lengths: optional per-sample number of real output frames (after the
+    CNN's pooling, i.e. feature_lengths // 4). Frames past a sample's
+    length are batch padding and must not be decoded; without lengths,
+    every frame is decoded (previous behaviour).
+    """
     predictions = torch.argmax(log_probs, dim=2).transpose(0, 1)
+    if lengths is not None and hasattr(lengths, 'tolist'):
+        lengths = lengths.tolist()
     decoded_texts = []
-    for pred in predictions:
+    for i, pred in enumerate(predictions):
+        pred_list = pred.tolist()
+        if lengths is not None:
+            pred_list = pred_list[:max(0, int(lengths[i]))]
         decoded = []
         prev = None
-        for p in pred.tolist():
+        for p in pred_list:
             if p != prev and p != text_encoder.blank_idx:
                 decoded.append(p)
             prev = p
@@ -262,9 +273,10 @@ def main():
         if (epoch + 1) % 5 == 0:
             model.eval()
             with torch.no_grad():
-                features, transcripts_batch, _, _ = next(iter(val_loader))
+                features, transcripts_batch, feature_lengths, _ = next(iter(val_loader))
                 log_probs = model(features.to(device))
-                predictions = decode_predictions(log_probs, text_encoder)
+                # 2 maxpool layers: output frames = feature_lengths // 4
+                predictions = decode_predictions(log_probs, text_encoder, lengths=feature_lengths // 4)
                 print("\nSample predictions:")
                 for i in range(min(3, len(predictions))):
                     true_text = text_encoder.decode(transcripts_batch[i].tolist())
