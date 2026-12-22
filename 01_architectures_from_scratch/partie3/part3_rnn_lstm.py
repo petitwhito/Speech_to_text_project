@@ -352,14 +352,24 @@ def evaluate(model, dataloader, criterion, device):
     return total_loss / len(dataloader)
 
 
-def decode_predictions(log_probs, text_encoder):
+def decode_predictions(log_probs, text_encoder, lengths=None):
+    """Greedy CTC decoding.
+
+    lengths: optional per-sample number of real output frames. Frames past
+    a sample's length are batch padding and must not be decoded; without
+    lengths, every frame is decoded (previous behaviour).
+    """
     
     predictions = torch.argmax(log_probs, dim=2)
     predictions = predictions.transpose(0, 1)
     
+    if lengths is not None and hasattr(lengths, 'tolist'):
+        lengths = lengths.tolist()
     decoded_texts = []
-    for pred in predictions:
+    for i, pred in enumerate(predictions):
         pred_list = pred.tolist()
+        if lengths is not None:
+            pred_list = pred_list[:max(0, int(lengths[i]))]
         decoded = []
         prev = None
         for p in pred_list:
