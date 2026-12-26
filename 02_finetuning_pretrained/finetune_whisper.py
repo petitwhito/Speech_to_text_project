@@ -23,6 +23,32 @@ MAX_TRAIN_SAMPLES = 60
 MAX_EVAL_SAMPLES = 13
 
 
+def split_train_eval_samples(samples, max_train_samples=MAX_TRAIN_SAMPLES,
+                             max_eval_samples=MAX_EVAL_SAMPLES):
+    """Split ordered samples into disjoint (train, eval) lists.
+
+    The eval slice must be non-empty: training evaluates every
+    ``eval_steps`` with ``load_best_model_at_end=True``, and the final
+    qualitative inference runs on the first eval sample. Raising a clear
+    error here beats letting Trainer run with an empty eval set when
+    MAX_TRAIN_SAMPLES is edited past the number of available samples.
+    """
+    if max_train_samples <= 0:
+        raise ValueError(f"max_train_samples must be positive, got {max_train_samples}")
+    if max_eval_samples <= 0:
+        raise ValueError(f"max_eval_samples must be positive, got {max_eval_samples}")
+    train_samples = samples[:max_train_samples]
+    eval_samples = samples[max_train_samples:max_train_samples + max_eval_samples]
+    if not train_samples:
+        raise ValueError("No training samples available")
+    if not eval_samples:
+        raise ValueError(
+            f"Need more than {max_train_samples} samples for a held-out eval "
+            f"split, got {len(samples)}; lower MAX_TRAIN_SAMPLES"
+        )
+    return train_samples, eval_samples
+
+
 @dataclass
 class DataCollatorSpeechSeq2SeqWithPadding:
     """Data collator for speech seq2seq with padding."""
@@ -83,8 +109,9 @@ def main():
     print(f"Using {total_samples} samples...")
     samples = [dataset[i] for i in range(total_samples)]
 
-    train_data = Dataset.from_list(samples[:MAX_TRAIN_SAMPLES])
-    eval_data = Dataset.from_list(samples[MAX_TRAIN_SAMPLES:])
+    train_samples, eval_samples = split_train_eval_samples(samples)
+    train_data = Dataset.from_list(train_samples)
+    eval_data = Dataset.from_list(eval_samples)
 
     train_data = train_data.cast_column("audio", Audio(sampling_rate=16000))
     eval_data = eval_data.cast_column("audio", Audio(sampling_rate=16000))
@@ -150,8 +177,9 @@ def main():
 
     # Test inference
     print("\nTest inference:")
-    test_dataset = load_dataset("hf-internal-testing/librispeech_asr_dummy", "clean", split="validation[:1]")
-    test_sample = test_dataset[0]
+    # Held-out sample: samples[0] belongs to the training split, so
+    # transcribing it would only show memorization, not generalization.
+    test_sample = eval_samples[0]
 
     import librosa
     audio_array = test_sample["audio"]["array"]
