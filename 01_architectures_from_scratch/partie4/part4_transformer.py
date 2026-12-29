@@ -309,6 +309,13 @@ class SpeechDataset(Dataset):
     def __getitem__(self, idx):
         import soundfile as sf
         waveform, sample_rate = sf.read(self.audio_paths[idx])
+        # soundfile returns (frames,) for mono but (frames, channels) for
+        # multi-channel audio; the feature extractors expect a single
+        # channel-first waveform (1, frames), so downmix to mono first.
+        # Without this, stereo becomes (1, frames, channels) and the
+        # resampler/feature transform treats the channel axis as time.
+        if waveform.ndim > 1:
+            waveform = waveform.mean(axis=1)
         waveform = torch.tensor(waveform, dtype=torch.float32).unsqueeze(0)
         
         if sample_rate != self.feature_extractor.sample_rate:
