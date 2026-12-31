@@ -404,6 +404,20 @@ def load_librispeech_data(data_dir='../LibriSpeech/dev-clean', max_samples=500):
     return audio_paths, transcripts
 
 
+# Architectures compared by compare_architectures(). Plain names are
+# unidirectional and only "BiLSTM" is bidirectional, so each pair isolates
+# one factor: LSTM vs GRU (cell type), LSTM vs BiLSTM (directionality),
+# BiLSTM vs CNN+LSTM (CNN frontend, both bidirectional). Previously every
+# config passed bidirectional=True, so "LSTM" and "BiLSTM" were the exact
+# same model trained twice and no unidirectional baseline was measured.
+ARCHITECTURE_CONFIGS = [
+    ('LSTM', LSTMEncoder, {'bidirectional': False}),
+    ('GRU', GRUEncoder, {'bidirectional': False}),
+    ('BiLSTM', LSTMEncoder, {'bidirectional': True}),
+    ('CNN+LSTM', CNNRNNEncoder, {'rnn_type': 'lstm', 'bidirectional': True}),
+]
+
+
 def compare_architectures():
     
     torch.manual_seed(42)
@@ -430,13 +444,8 @@ def compare_architectures():
     train_loader = DataLoader(train_dataset, batch_size=8, shuffle=True, collate_fn=collate_fn)
     val_loader = DataLoader(val_dataset, batch_size=8, shuffle=False, collate_fn=collate_fn)
     
-    # Model configurations
-    configs = [
-        ('LSTM', LSTMEncoder, {'bidirectional': True}),
-        ('GRU', GRUEncoder, {'bidirectional': True}),
-        ('BiLSTM', LSTMEncoder, {'bidirectional': True}),
-        ('CNN+LSTM', CNNRNNEncoder, {'rnn_type': 'lstm', 'bidirectional': True}),
-    ]
+    # Model configurations (see ARCHITECTURE_CONFIGS)
+    configs = ARCHITECTURE_CONFIGS
     
     results = {}
     
